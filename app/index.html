@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>False-alpha detector: skill or noise?</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js"></script>
+<style>
+body{margin:0;font-family:Calibri,Carlito,Arial,sans-serif;color:#1F2430;background:#F6F7F9}
+header{background:#1F2430;color:#fff;padding:18px 28px}header h1{margin:0;font-size:26px}header p{margin:6px 0 0;color:#C9CFDA;font-size:15px}
+main{max-width:1320px;margin:0 auto;padding:18px 24px}
+.ctl{display:flex;gap:24px;flex-wrap:wrap;align-items:end;background:#fff;border:1px solid #E3E7EE;border-radius:10px;padding:14px 18px;margin-bottom:14px}
+.ctl label{min-width:150px;font-size:13px;color:#5B6475;display:flex;flex-direction:column;gap:4px}.ctl span{white-space:nowrap}select,input,button{font:inherit;font-size:15px}
+button{background:#00798C;color:#fff;border:0;border-radius:6px;padding:7px 16px;cursor:pointer}
+.card{background:#fff;border:1px solid #E3E7EE;border-radius:10px;padding:10px 14px;margin-bottom:14px}
+h3{margin:4px 0 8px;font-size:17px}table{border-collapse:collapse;width:100%;font-size:14.5px}th,td{padding:6px 8px;border-bottom:1px solid #E3E7EE;text-align:right}th:first-child,td:first-child{text-align:left}th{color:#5B6475;font-weight:600}
+.y{color:#00798C;font-weight:700}.n{color:#9AA3B2}.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}.big{font-size:30px;font-weight:700}.foot{font-size:12px;color:#5B6475;margin-top:6px}
+</style></head><body>
+<header><h1>Does an active fund have skill, or is it luck?</h1>
+<p>Ten US active funds against the S&P 500 (SPY), monthly, with one-sided t tests on alpha, F tests on volatility, and corrections for testing ten funds at once.</p></header>
+<main>
+<div class="ctl">
+<label>Significance level<select id="c_a"><option>0.01</option><option selected>0.05</option><option>0.10</option></select></label>
+<label>Correction for 10 tests<select id="c_m"><option value="none">None (each fund alone)</option><option value="bonferroni">Bonferroni</option><option value="holm" selected>Holm</option><option value="bh">Benjamini-Hochberg</option></select></label>
+<label><span>Last <b id="l_n"></b> months</span><input id="c_n" type="range" min="36" max="120" step="12" value="120"></label>
+</div>
+<div class="card"><h3>Skill test: α > 0? and volatility test: σ_fund < σ_SPY?</h3><table id="tbl"></table>
+<div class="foot">α from the regression of fund excess returns on SPY excess returns (T-bill as risk-free); t = α̂/se(α̂), one-sided. F = s²_fund/s²_SPY with a 95% interval for σ²_fund/σ²_SPY: [F / F₀.₉₇₅, F / F₀.₀₂₅] (INV.F). The F test assumes independent samples; Pitman-Morgan is the paired version (same months).</div></div>
+<div class="grid">
+<div class="card"><div id="alpha" style="height:380px"></div></div>
+<div class="card"><h3>False-alpha lab: funds with zero true skill</h3>
+<div class="ctl" style="border:0;padding:0 0 8px">
+<label><span>Funds: <b id="l_f"></b></span><input id="s_f" type="range" min="1" max="50" value="10"></label>
+<label><span>Months: <b id="l_mo"></b></span><input id="s_mo" type="range" min="12" max="240" step="12" value="120"></label>
+<label><span>Tracking error a month: <b id="l_te"></b></span><input id="s_te" type="range" min="0.005" max="0.05" step="0.0025" value="0.02"></label>
+<button id="go">Simulate 1,000 worlds</button></div>
+<div class="big" id="k_sim"></div><div id="sim_txt"></div></div>
+</div>
+</main>
+<script>
+/*STATS_JS*/
+/*APP_DATA*/
+const $ = id => document.getElementById(id), K = Object.keys(DATA.funds), pc = x => (x * 100).toFixed(1) + "%";
+function render() {
+  const lvl = +$("c_a").value, meth = $("c_m").value, n = +$("c_n").value; $("l_n").textContent = n;
+  const sl = a => a.slice(-n), b = sl(DATA.R[DATA.bench]), rf = sl(DATA.rf);
+  const rows = K.map(k => { const f = sl(DATA.R[k]); return { k, c: ST.capm(f, b, rf), a: ST.active(f, b), F: ST.fTest(f, b), pm: ST.pm(f, b) }; });
+  const adj = meth === "none" ? rows.map(r => r.c.p) : ST.adjust(rows.map(r => r.c.p), meth);
+  const adjv = meth === "none" ? rows.map(r => r.pm.p_less) : ST.adjust(rows.map(r => r.pm.p_less), meth);
+  $("tbl").innerHTML = `<tr><th>Fund</th><th>α a year</th><th>β</th><th>t(α)</th><th>p</th><th>p adjusted</th><th>Skill?</th><th>Vol ratio</th><th>95% CI σ²ratio</th><th>F p</th><th>Paired p (adj.)</th><th>Less volatile?</th></tr>` +
+    rows.map((r, i) => `<tr><td>${DATA.funds[r.k]} (${r.k})</td><td>${pc(r.c.alpha_annual)}</td><td>${r.c.beta.toFixed(2)}</td><td>${r.c.t.toFixed(2)}</td><td>${r.c.p.toFixed(3)}</td><td>${adj[i].toFixed(3)}</td>
+      <td class="${adj[i] < lvl ? "y" : "n"}">${adj[i] < lvl ? "Yes" : "No"}</td><td>${r.F.vol_ratio.toFixed(2)}</td><td>${r.F.ci_low.toFixed(2)}–${r.F.ci_high.toFixed(2)}</td><td>${r.F.p_less.toFixed(3)}</td><td>${adjv[i].toFixed(4)}</td>
+      <td class="${adjv[i] < lvl ? "y" : "n"}">${adjv[i] < lvl ? "Yes" : "No"}</td></tr>`).join("");
+  const o = [...rows].sort((x, y) => x.c.t - y.c.t), tc = ST.tInv(1 - lvl, n - 2);
+  Plotly.react("alpha", [{y: o.map(r => r.k), x: o.map(r => r.c.t), type: "bar", orientation: "h", marker: {color: o.map(r => r.c.t > tc ? "#00798C" : "#C9CFDA")}}],
+    {margin: {l: 70, r: 20, t: 40, b: 45}, font: {family: "Calibri, Carlito, Arial"}, title: {text: `t statistic of α (one-sided critical value ${tc.toFixed(2)})`, font: {size: 16}},
+     xaxis: {title: "t(α)", gridcolor: "#E3E7EE", zerolinecolor: "#9AA3B2"}, shapes: [{type: "line", x0: tc, x1: tc, yref: "paper", y0: 0, y1: 1, line: {color: "#B3412E", dash: "dash"}}]}, {displayModeBar: false, responsive: true});
+}
+function simLabels() { $("l_f").textContent = $("s_f").value; $("l_mo").textContent = $("s_mo").value; $("l_te").textContent = pc(+$("s_te").value); }
+function runSim() {
+  const nf = +$("s_f").value, mo = +$("s_mo").value, te = +$("s_te").value, lvl = +$("c_a").value, s = ST.sim(nf, mo, te, 1000, lvl);
+  $("k_sim").textContent = `${pc(s.raw)} of worlds show a "skilled" fund`;
+  $("sim_txt").innerHTML = `Theory: 1 − (1 − ${lvl})<sup>${nf}</sup> = ${pc(s.theory_raw)}. After Holm: ${pc(s.holm)}; after Benjamini-Hochberg: ${pc(s.bh)}. The best of ${nf} zero-skill funds typically shows t = ${s.best_t_median.toFixed(2)}.`;
+}
+["c_a", "c_m", "c_n"].forEach(k => $(k).addEventListener("input", render));
+["s_f", "s_mo", "s_te"].forEach(k => $(k).addEventListener("input", simLabels));
+$("go").addEventListener("click", runSim);
+render(); simLabels(); runSim();
+</script></body></html>
